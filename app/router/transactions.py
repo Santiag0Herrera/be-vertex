@@ -5,7 +5,12 @@ from sqlalchemy.orm import Session
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from app.db.database import get_db
 from starlette import status
-from app.services.auth_service import get_current_user, require_client, require_internal_user
+from app.services.auth_service import (
+    get_current_user,
+    require_admin_user,
+    require_client,
+    require_internal_user,
+)
 from app.schemas.transactions import (
     DocumentRequest,
     MultipleDocumentRequest,
@@ -18,6 +23,7 @@ from app.services.InterBankingService import InterBankingService
 from app.services.SuccessService import SuccessService
 from app.services.TransactionReportService import TransactionReportService
 from app.services.DocumentService import DocumentService
+from app.services.ManualReconciliationService import ManualReconciliationService
 from app.models import CBU, EntityCBU
 from typing import Optional
 
@@ -27,6 +33,7 @@ db_dependency = Annotated[Session, Depends(get_db)]
 user_dependency = Annotated[dict, Depends(get_current_user)]
 internal_dependency = Annotated[dict, Depends(require_internal_user)]
 client_dependency = Annotated[dict, Depends(require_client)]
+admin_dependency = Annotated[dict, Depends(require_admin_user)]
 reconciliation_runs = ReconciliationRunService(run_reconciliation_job)
 
 
@@ -205,6 +212,18 @@ def create_transaction_document_url(
 ):
     return SuccessService.response(
         DocumentService(db, user).create_transaction_document_url(trx_id)
+    )
+
+
+@router.post("/{trx_id}/reconcile", status_code=status.HTTP_200_OK)
+def reconcile_transaction_manually(
+    trx_id: int,
+    db: db_dependency,
+    user: admin_dependency,
+):
+    """Reconcile a pending or expired receipt as if Interbanking had matched it."""
+    return SuccessService.response(
+        ManualReconciliationService(db, user).reconcile(trx_id)
     )
 
 

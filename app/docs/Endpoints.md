@@ -59,6 +59,7 @@ Ajustes internos del saldo (`balance_amount`) sin pago ni transacción. No son c
 
 - `POST /trx/reconcile-pending` — usuarios internos; inicia la conciliación de la entidad en segundo plano y responde 202 con el estado de la ejecución. Responde 409 si ya hay una en curso. Ver [Conciliacion.md](Conciliacion.md).
 - `GET /trx/reconcile-pending` — usuarios internos; estado de la última conciliación de la entidad (`idle`, `running`, `completed` con `result`, `failed` con `error`).
+- `POST /trx/{trx_id}/reconcile` — admin/super; concilia a mano un comprobante `pendiente` o `vencida` con los mismos efectos que el job. 404 si no es de la entidad, 409 si el estado no lo permite. Ver [Conciliacion.md](Conciliacion.md).
 - `GET /trx/all`
 - `GET /trx/report.csv` — reporte CSV para usuarios internos; admite `month`, `date_from`, `date_to` (sobre la fecha de recepción del cliente), `status`, `client_id` y múltiples `account_ids`.
 - `GET /trx/all_by_client` — sólo el cliente autenticado.

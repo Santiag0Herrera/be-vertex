@@ -67,10 +67,22 @@ El índice único `uq_trx_conciliated_document_fingerprint` garantiza a nivel de
 
 El `result` de una ejecución terminada resume la ejecución con `checked`, `conciliated`, `repeated`, `expired`, `skipped`, `skipped_by_reason`, `still_pending`, `movement_requests`, `movement_cache_hits` y `duration_seconds`.
 
+## 5. Conciliación manual
+
+`POST /trx/{trx_id}/reconcile` (usuarios `admin` o `super`; `trx_id` es el id interno) concilia a mano un comprobante en estado `pendiente` o `vencida`. Se usa cuando el cliente verificó en el home banking que el dinero ingresó, pero el job no encontró el movimiento en Interbanking.
+
+Llama a la misma función del job (`update_trx_status`), así que tiene exactamente los mismos efectos: estado `conciliado`, `reconciled_at`, comisión según `fee_percentage` de la cuenta, acreditación en `customers_balance` y `delete_after` del archivo a dos meses. No guarda `document_fingerprint` porque no hay movimiento bancario asociado. Nada en la API ni en la interfaz distingue una conciliación manual de una automática; sólo queda la línea `[MANUAL RECONCILIATION]` en el log de la aplicación y la request en la tabla `logs`.
+
+Responde **404** si el comprobante no existe o es de otra entidad, y **409** si no está `pendiente` ni `vencida` (incluido un doble click) o si la cuenta del cliente está deshabilitada. No hay flujo para revertirla.
+
+En el frontend aparece como botón **Conciliar manualmente** en el detalle de la transacción (vista de la empresa), sólo para administradores.
+
+La ruta debe registrarse en `endpoints` (`migrations/20261202_manual_reconciliation.sql`).
+
 ## Estados de una transacción
 
 ```text
-pendiente ──► conciliado
+pendiente ──► conciliado ◄── (manual) ── vencida
     │
     ├──► repetido
     └──► vencida

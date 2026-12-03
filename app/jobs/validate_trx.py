@@ -757,6 +757,7 @@ def update_trx_status(
     trx_amount,
     fee_percentage,
     document_fingerprint=None,
+    allowed_statuses=("pendiente",),
 ):
     db = SessionLocal()
     fee_amount = calculate_fee_amount(trx_amount, fee_percentage)
@@ -776,22 +777,24 @@ def update_trx_status(
                   ELSE reconciled_at
               END
           WHERE trx_id = :trx_id
-            AND status = 'pendiente'
-        """),
+            AND status IN :allowed_statuses
+        """).bindparams(bindparam("allowed_statuses", expanding=True)),
         {
             "status": new_status,
             "trx_id": trx_id,
             "document_fingerprint": document_fingerprint,
             "applied_fee_percentage": fee_percentage or 0,
             "fee_amount": float(fee_amount),
+            "allowed_statuses": list(allowed_statuses),
         },
         )
 
         if result.rowcount == 0:
             db.rollback()
             logger.warning(
-                "[WARNING] trx_not_updated trx_id=%s reason=not_found_or_not_pending",
+                "[WARNING] trx_not_updated trx_id=%s reason=not_found_or_status_not_in=%s",
                 trx_id,
+                ",".join(allowed_statuses),
             )
             return False
 
