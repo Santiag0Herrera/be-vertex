@@ -1,7 +1,7 @@
 from decimal import Decimal
 from .ErrorService import ErrorService
 from .SuccessService import SuccessService
-from sqlalchemy import Float, Integer, String, case, cast, func, literal, select, union_all
+from sqlalchemy import Float, Integer, String, case, cast, func, literal, null, select, union_all
 from sqlalchemy.orm import Session
 from app.models import AccountAdjustments, CustomersBalance, Clients, Currency, FeeWithdrawals, Payments, Trx, Users
 from sqlalchemy.orm import joinedload
@@ -224,58 +224,58 @@ class CustomerBalanceService:
     records_per_page: int,
   ):
     transaction_movements = select(
-      literal("Transaccion").label("type"),
+      cast(literal("Transaccion"), String).label("type"),
       Trx.amount.label("amount"),
       Trx.fee_amount.label("fee_amount"),
       (Trx.amount - func.coalesce(Trx.fee_amount, 0)).label("net_amount"),
       Trx.date.label("date"),
       Trx.status.label("status"),
       Trx.id.label("movement_id"),
-      literal(1).label("source_order"),
-      literal(None, type_=Integer).label("note_number"),
-      literal(None, type_=String).label("note_reason"),
+      cast(literal(1), Integer).label("source_order"),
+      cast(null(), Integer).label("note_number"),
+      cast(null(), String).label("note_reason"),
     ).where(
       Trx.account_id == balance_model.id,
       Trx.status == "conciliado",
     )
     payment_movements = select(
-      literal("Pago").label("type"),
+      cast(literal("Pago"), String).label("type"),
       Payments.amount.label("amount"),
-      literal(None, type_=Float).label("fee_amount"),
-      literal(None, type_=Float).label("net_amount"),
+      cast(null(), Float).label("fee_amount"),
+      cast(null(), Float).label("net_amount"),
       Payments.date.label("date"),
       Payments.status.label("status"),
       Payments.id.label("movement_id"),
-      literal(2).label("source_order"),
-      literal(None, type_=Integer).label("note_number"),
-      literal(None, type_=String).label("note_reason"),
+      cast(literal(2), Integer).label("source_order"),
+      cast(null(), Integer).label("note_number"),
+      cast(null(), String).label("note_reason"),
     ).where(Payments.customer_balance_id == balance_model.id)
     withdrawal_movements = select(
-      literal("Retiro de comision").label("type"),
+      cast(literal("Retiro de comision"), String).label("type"),
       FeeWithdrawals.amount.label("amount"),
-      literal(None, type_=Float).label("fee_amount"),
-      literal(None, type_=Float).label("net_amount"),
+      cast(null(), Float).label("fee_amount"),
+      cast(null(), Float).label("net_amount"),
       FeeWithdrawals.date.label("date"),
       FeeWithdrawals.status.label("status"),
       FeeWithdrawals.id.label("movement_id"),
-      literal(3).label("source_order"),
-      literal(None, type_=Integer).label("note_number"),
-      literal(None, type_=String).label("note_reason"),
+      cast(literal(3), Integer).label("source_order"),
+      cast(null(), Integer).label("note_number"),
+      cast(null(), String).label("note_reason"),
     ).where(FeeWithdrawals.customer_balance_id == balance_model.id)
     adjustment_movements = select(
       case(
-        (AccountAdjustments.type == "credito", literal(NOTE_TYPES["credito"])),
-        else_=literal(NOTE_TYPES["debito"]),
+        (AccountAdjustments.type == "credito", cast(literal(NOTE_TYPES["credito"]), String)),
+        else_=cast(literal(NOTE_TYPES["debito"]), String),
       ).label("type"),
       cast(AccountAdjustments.amount, Float).label("amount"),
-      literal(None, type_=Float).label("fee_amount"),
-      literal(None, type_=Float).label("net_amount"),
+      cast(null(), Float).label("fee_amount"),
+      cast(null(), Float).label("net_amount"),
       AccountAdjustments.date.label("date"),
       AccountAdjustments.status.label("status"),
       AccountAdjustments.id.label("movement_id"),
-      literal(4).label("source_order"),
+      cast(literal(4), Integer).label("source_order"),
       AccountAdjustments.number.label("note_number"),
-      AccountAdjustments.reason.label("note_reason"),
+      cast(AccountAdjustments.reason, String).label("note_reason"),
     ).where(AccountAdjustments.customer_balance_id == balance_model.id)
 
     movements_query = union_all(
