@@ -25,10 +25,19 @@ async def get_all_clients_balance(db: db_dependency, user: internal_dependency):
 
 
 @router.get("/detail")
-async def get_balance_by_client_id(db: db_dependency, user: internal_dependency, account_id: int):
+async def get_balance_by_client_id(
+  db: db_dependency,
+  user: internal_dependency,
+  account_id: int,
+  page: int = Query(0, ge=0),
+  recordsPerPage: int = Query(10, gt=0, le=100),
+):
   db_service = DBService(db=db, req_user=user)
-  balance_model = db_service.balance.get_all_movements(account_id=account_id)
-  return balance_model
+  return db_service.balance.get_all_movements(
+    account_id=account_id,
+    page=page,
+    records_per_page=recordsPerPage,
+  )
 
 
 @router.get("/client/all", status_code=status.HTTP_200_OK)

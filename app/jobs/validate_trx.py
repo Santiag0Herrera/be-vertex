@@ -565,6 +565,15 @@ def find_trx_by_fingerprint(document_fingerprint, current_trx_id):
         db.close()
 
 
+def _fingerprint_used(document_fingerprint, trx, used_fingerprints):
+    if used_fingerprints is None:
+        return find_trx_by_fingerprint(
+            document_fingerprint=document_fingerprint,
+            current_trx_id=trx["trx_id"],
+        )
+    return used_fingerprints.get(document_fingerprint)
+
+
 def match_trx_with_ib(
     trx,
     ib_movements,
@@ -574,6 +583,8 @@ def match_trx_with_ib(
     used_fingerprints=None,
     allow_unidentified=True,
     identified_movement_dates=None,
+    allow_unknown_sender_fallback=False,
+    reserved_sender_cuits=None,
 ):
     """Pick the bank movement that backs a pending receipt.
 
@@ -588,6 +599,15 @@ def match_trx_with_ib(
     carrying the receipt's own CUIT: transfers made after the bank cutoff are
     booked on the next business day, and the CUIT rules out taking someone
     else's money there.
+
+    ``allow_unknown_sender_fallback`` lets a receipt that carries no CUIT
+    (some bank receipts, like BNA's, never print the sender's) take a movement
+    that does carry one, by amount and date. It is meant for a last pass, once
+    every receipt with a CUIT has claimed its own movement, and only applies
+    when exactly one such movement is still free in the base window and its
+    CUIT is not in ``reserved_sender_cuits`` (pending receipts that may still
+    own it). Otherwise the receipt stays pending: guessing between several
+    senders could take someone else's money.
 
     Returns an available match, a used identified match (a real duplicate), or
     None when nothing backs the receipt yet (it stays pending).
@@ -697,19 +717,36 @@ def match_trx_with_ib(
 
     duplicated_identified_match = None
 
+    if allow_unknown_sender_fallback and not trx_cuit:
+        reserved = set(reserved_sender_cuits or ())
+        free_foreign = [
+            candidate
+            for candidate in slotted_candidates
+            if candidate["sender_cuit"] is not None
+            and candidate["in_base_window"]
+            and candidate["sender_cuit"] not in reserved
+            and not _fingerprint_used(
+                candidate["document_fingerprint"], trx, used_fingerprints
+            )
+        ]
+        if len(free_foreign) == 1:
+            ordered_candidates.append((free_foreign[0], "unknown_sender_fallback"))
+        elif free_foreign:
+            logger.info(
+                "[IB FALLBACK AMBIGUOUS] trx_id=%s candidates=%s",
+                trx["trx_id"],
+                len(free_foreign),
+            )
+
     for candidate, matched_by in ordered_candidates:
         mov = candidate["movement"]
         document_fingerprint = candidate["document_fingerprint"]
         slot_number = candidate["fingerprint_slot"]
         total_slots = candidate["fingerprint_total_slots"]
 
-        if used_fingerprints is None:
-            duplicated_trx = find_trx_by_fingerprint(
-                document_fingerprint=document_fingerprint,
-                current_trx_id=trx["trx_id"],
-            )
-        else:
-            duplicated_trx = used_fingerprints.get(document_fingerprint)
+        duplicated_trx = _fingerprint_used(
+            document_fingerprint, trx, used_fingerprints
+        )
         matched_result = {
             "movement": mov,
             "document_fingerprint": document_fingerprint,
@@ -1173,16 +1210,37 @@ async def _run_reconciliation(entity_id=None) -> dict:
             (bank_number, account_number, entries, movement_index)
         )
 
-    # Two passes: first every receipt may only claim the movement that carries
-    # its own sender CUIT; only then do the remaining receipts compete for
-    # movements without a known sender, by amount and date.
+    # Three passes: first every receipt may only claim the movement that
+    # carries its own sender CUIT; then the remaining receipts compete for
+    # movements without a known sender, by amount and date; last, receipts
+    # without a CUIT may take the single free movement that carries one.
     resolved_trx_ids = set()
-    for allow_unidentified in (False, True):
+    passes = (
+        (False, False),
+        (True, False),
+        (True, True),
+    )
+    reserved_sender_cuits = set()
+    for allow_unidentified, allow_unknown_sender_fallback in passes:
+        is_last_pass = allow_unknown_sender_fallback
+        if allow_unknown_sender_fallback:
+            reserved_sender_cuits = {
+                cuit
+                for _, _, entries, _ in fetched_groups
+                for entry in entries
+                if entry["trx"]["trx_id"] not in resolved_trx_ids
+                and (cuit := normalize_cuit(entry["trx"].get("trx_emisor_cuit")))
+            }
         for bank_number, account_number, entries, movement_index in fetched_groups:
             for entry in entries:
                 trx = entry["trx"]
                 trx_id = trx["trx_id"]
                 if trx_id in resolved_trx_ids:
+                    continue
+                if allow_unknown_sender_fallback and normalize_cuit(
+                    trx.get("trx_emisor_cuit")
+                ):
+                    # Receipts with a CUIT already had every chance they get.
                     continue
                 trx_date = trx["trx_date"].date()
                 trx_amount = trx["trx_amount"]
@@ -1203,12 +1261,17 @@ async def _run_reconciliation(entity_id=None) -> dict:
                         used_fingerprints=used_fingerprints,
                         allow_unidentified=allow_unidentified,
                         identified_movement_dates=entry["identified_movement_dates"],
+                        allow_unknown_sender_fallback=allow_unknown_sender_fallback,
+                        reserved_sender_cuits=reserved_sender_cuits,
                     )
 
                     if not matched_result:
-                        if not allow_unidentified:
-                            # Retry in the second pass, once every receipt
-                            # has claimed the movement carrying its own CUIT.
+                        if not is_last_pass and (
+                            not allow_unidentified
+                            or not normalize_cuit(trx.get("trx_emisor_cuit"))
+                        ):
+                            # Retry in a later pass, once other receipts have
+                            # claimed what provably or plausibly is theirs.
                             continue
                         logger.info(
                             "[NO MATCH] trx_id=%s amount=%s date=%s",

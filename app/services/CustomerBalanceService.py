@@ -327,7 +327,12 @@ class CustomerBalanceService:
     }
 
 
-  def get_all_movements(self, account_id: int):
+  def get_all_movements(
+    self,
+    account_id: int,
+    page: int = 0,
+    records_per_page: int = 10,
+  ):
     balance_model = (
       self.db.query(CustomersBalance)
       .join(CustomersBalance.client)
@@ -355,67 +360,14 @@ class CustomerBalanceService:
         pending_amount,
       ),
     )
-    # Movimientos de ingresos (TRX)
-    trxs = (
-      self.db.query(Trx)
-      .filter(Trx.account_id == balance_model.id)
-      .filter(Trx.status == "conciliado")
-      .all()
+    movements_page = self._get_paginated_movements(
+      balance_model,
+      page=page,
+      records_per_page=records_per_page,
     )
-    # Pagos hechos (EGRESOS)
-    payments = (
-      self.db.query(Payments)
-      .filter(Payments.customer_balance_id == balance_model.id)
-      .all()
-    )
-    fee_withdrawals = (
-      self.db.query(FeeWithdrawals)
-      .filter(FeeWithdrawals.customer_balance_id == balance_model.id)
-      .all()
-    )
-    adjustments = (
-      self.db.query(AccountAdjustments)
-      .filter(AccountAdjustments.customer_balance_id == balance_model.id)
-      .all()
-    )
-    # Combinar ambos en un solo resultado (opcional: los podés ordenar por fecha después)
-    combined = []
-    for trx in trxs:
-      combined.append({
-        "type": "Transaccion",
-        "amount": f"{balance_model.currency.name} {trx.amount}",
-        "fee_amount": trx.fee_amount,
-        "net_amount": trx.amount - (trx.fee_amount or 0),
-        "date": trx.date,
-        "status": trx.status,
-      })
-    for payment in payments:
-      combined.append({
-        "type": "Pago",
-        "amount": f"{balance_model.currency.name} {payment.amount}",
-        "date": payment.date,
-        "status": payment.status
-      })
-    for withdrawal in fee_withdrawals:
-      combined.append({
-        "type": "Retiro de comision",
-        "amount": f"{balance_model.currency.name} {withdrawal.amount}",
-        "date": withdrawal.date,
-        "status": withdrawal.status
-      })
-    for adjustment in adjustments:
-      combined.append({
-        "type": NOTE_TYPES[adjustment.type],
-        "amount": f"{balance_model.currency.name} {float(adjustment.amount)}",
-        "date": adjustment.date,
-        "status": adjustment.status,
-        **self._note_fields(adjustment.type, adjustment.id, adjustment.number, adjustment.reason),
-      })
-    # Ordenar por fecha descendente
-    combined.sort(key=lambda x: str(x["date"]), reverse=True)
     return self.success.response({
       "balance": serialized_balance,
-      "movements": combined[:10]
+      **movements_page,
     })
 
 

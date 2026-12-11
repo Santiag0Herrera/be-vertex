@@ -96,8 +96,86 @@ def test_identified_movement_is_not_taken_by_another_sender():
     assert result is None
 
 
-def test_receipt_without_cuit_cannot_take_an_identified_movement():
+def test_receipt_without_cuit_cannot_take_an_identified_movement_before_last_pass():
     result = _match(_trx("NO-CUIT", cuit=None), [_banelco(CUIT_C, 175)])
+
+    assert result is None
+
+
+def _fallback(trx, movements, used=None, reserved=None):
+    return validate_trx.match_trx_with_ib(
+        trx,
+        movements,
+        bank_number="017",
+        account_number="0430509162",
+        used_fingerprints={} if used is None else used,
+        allow_unknown_sender_fallback=True,
+        reserved_sender_cuits=reserved,
+    )
+
+
+def test_receipt_without_cuit_takes_the_single_free_identified_movement():
+    # The 27/11 BNA case: the receipt never prints the sender CUIT, and the
+    # only other movement with that amount and date is already Perez's.
+    perez = _banelco(CUIT_A, 83)
+    unknown = _banelco(CUIT_C, 82)
+    used = {_fingerprint(perez): {"trx_id": "PEREZ", "status": "conciliado"}}
+
+    result = _fallback(_trx("BNA", cuit=None), [unknown, perez], used=used)
+
+    assert result["duplicated_trx"] is None
+    assert result["matched_by"] == "unknown_sender_fallback"
+    assert result["document_fingerprint"] == _fingerprint(unknown)
+
+
+def test_fallback_is_skipped_when_several_identified_movements_are_free():
+    result = _fallback(
+        _trx("BNA", cuit=None),
+        [_banelco(CUIT_A, 83), _banelco(CUIT_C, 82)],
+    )
+
+    assert result is None
+
+
+def test_fallback_never_reports_a_used_movement_as_duplicate():
+    taken = _banelco(CUIT_C, 82)
+    used = {_fingerprint(taken): {"trx_id": "OWNER", "status": "conciliado"}}
+
+    result = _fallback(_trx("BNA", cuit=None), [taken], used=used)
+
+    assert result is None
+
+
+def test_fallback_skips_movements_reserved_by_a_pending_owner():
+    result = _fallback(
+        _trx("BNA", cuit=None),
+        [_banelco(CUIT_C, 82)],
+        reserved={CUIT_C},
+    )
+
+    assert result is None
+
+
+def test_fallback_does_not_apply_to_receipts_with_another_cuit():
+    result = _fallback(_trx("LUCAS", cuit=CUIT_A), [_banelco(CUIT_C, 175)])
+
+    assert result is None
+
+
+def test_fallback_ignores_the_late_booking_day():
+    monday = datetime.date(2026, 11, 16)
+    trx = {**_trx("BNA", cuit=None), "trx_date": datetime.datetime(2026, 11, 13, 10, 35)}
+
+    result = validate_trx.match_trx_with_ib(
+        trx,
+        [_on(_banelco(CUIT_C, 82), monday)],
+        bank_number="017",
+        account_number="0430509162",
+        valid_movement_dates={datetime.date(2026, 11, 13)},
+        used_fingerprints={},
+        identified_movement_dates={monday},
+        allow_unknown_sender_fallback=True,
+    )
 
     assert result is None
 
@@ -237,6 +315,34 @@ async def test_unidentified_pool_waits_until_identified_movements_are_claimed(mo
 
     assert conciliated["B-FIRST"] == _fingerprint(own_b)
     assert conciliated["A-COELSA"] == _fingerprint(pool)
+    assert repeated == []
+
+
+@pytest.mark.asyncio
+async def test_job_lets_receipt_without_cuit_take_the_leftover_identified_movement(monkeypatch):
+    # The BNA receipt is processed first; Perez must still get his own
+    # movement and the BNA receipt the one nobody else claims.
+    pending = [_pending("BNA", None), _pending("PEREZ", CUIT_A)]
+    perez = _banelco(CUIT_A, 83)
+    unknown = _banelco(CUIT_C, 82)
+
+    conciliated, repeated = await _run(monkeypatch, pending, [unknown, perez])
+
+    assert conciliated["PEREZ"] == _fingerprint(perez)
+    assert conciliated["BNA"] == _fingerprint(unknown)
+    assert repeated == []
+
+
+@pytest.mark.asyncio
+async def test_job_keeps_movement_for_pending_owner_outside_its_window(monkeypatch):
+    # A pending receipt declaring CUIT_C reserves CUIT_C's movement even if
+    # it could not claim it itself, so the CUIT-less receipt stays pending.
+    owner = {**_pending("OWNER", CUIT_C), "trx_amount": 99999}
+    pending = [_pending("BNA", None), owner]
+
+    conciliated, repeated = await _run(monkeypatch, pending, [_banelco(CUIT_C, 82)])
+
+    assert conciliated == {}
     assert repeated == []
 
 

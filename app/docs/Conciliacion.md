@@ -57,6 +57,11 @@ Sólo puede haber una ejecución a la vez: la API usa un lock en memoria (respon
    - es un crédito (`debit_credit_type = "C"`);
    - tiene el mismo monto absoluto;
    - su fecha está entre las fechas válidas.
+
+   Las transferencias Banelco traen el CUIT del remitente en `voucher_number` ("movimiento identificado"). El matching se hace en tres pasadas:
+   1. Cada comprobante sólo puede tomar un movimiento identificado con su propio `emisor_cuit`. Si la transferencia se hizo después del corte, también se busca en el día hábil siguiente.
+   2. Los que quedan compiten por monto y fecha por los movimientos sin CUIT (COELSA, cupones).
+   3. Un comprobante **sin** `emisor_cuit` (por ejemplo los de BNA, que no imprimen el CUIT de origen) puede tomar un movimiento identificado sólo si es el **único** libre con ese monto en la fecha del comprobante o su fecha hábil, y su CUIT no lo declara ningún comprobante todavía pendiente. Si hay más de uno, queda `pendiente`. Esta pasada nunca marca `repetido`.
 6. **Huella del movimiento.** Cada movimiento recibe un `document_fingerprint` (SHA-256 de banco, cuenta, números de comprobante y operación, fecha, monto, CUIT y CBU). Si hay varios movimientos idénticos sin identificador fuerte, se numeran como slots (`<huella>:2`, `<huella>:3`…).
 7. **Resultado.**
    - Si el movimiento ya fue usado por otra transacción conciliada y no quedan slots libres → `repetido`.

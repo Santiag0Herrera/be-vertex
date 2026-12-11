@@ -166,6 +166,34 @@ def test_balance_detail_includes_total_loaded_amount(client_balances):
     assert "hashed_password" not in encoded_balance["client"]
 
 
+def test_internal_balance_detail_paginates_all_movements(client_balances):
+    service, own_balance_id, _ = client_balances
+    db = service.db
+    balance = db.get(CustomersBalance, own_balance_id)
+    db.add_all([
+        Payments(
+            amount=1,
+            date=datetime(2026, 7, day),
+            status="realizado",
+            customer_balance_id=own_balance_id,
+            currency_id=balance.balance_currency_id,
+            entity_id=balance.client.entity_id,
+        )
+        for day in range(1, 15)
+    ])
+    db.commit()
+
+    first = service.get_all_movements(own_balance_id, page=0, records_per_page=10)["result"]
+    second = service.get_all_movements(own_balance_id, page=1, records_per_page=10)["result"]
+
+    assert first["totalRecords"] == 15
+    assert first["totalPages"] == 2
+    assert len(first["movements"]) == 10
+    assert len(second["movements"]) == 5
+    assert first["movements"][0]["type"] == "Transaccion"
+    assert second["movements"][-1]["date"] == datetime(2026, 7, 1)
+
+
 def test_client_sees_movements_for_own_balance(client_balances):
     service, own_balance_id, _ = client_balances
 
