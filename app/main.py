@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db.database import create_tables
+from app.services.auth_service import get_auth_cookie_settings, get_secret_key
 from app.middlewares.PermissionMiddleware import PermissionMiddleware
 from app.middlewares.RequestLoggingMiddleware import RequestLoggingMiddleware
 from app.router import (
@@ -34,6 +35,9 @@ from app.router import (
 )
 
 ENV = os.getenv("ENVIRONMENT", "dev")
+# Fail at startup, not on the first login, when the JWT secret or cookie settings are wrong.
+get_secret_key()
+get_auth_cookie_settings()
 app = FastAPI(
     docs_url="/docs" if ENV == "dev" else None,
     redoc_url="/redoc" if ENV == "dev" else None,

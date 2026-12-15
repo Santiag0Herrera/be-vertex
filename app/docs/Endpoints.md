@@ -1,12 +1,13 @@
 # Rutas de la API
 
-Salvo `POST /auth/token`, todas las rutas requieren un JWT. Las respuestas de negocio usan `{"status":"ok","result":...}`.
+Salvo `POST /auth/token` y `POST /auth/logout`, todas las rutas requieren un JWT (cookie `vertex_access_token` o header `Authorization: Bearer`). Las respuestas de negocio usan `{"status":"ok","result":...}`.
 
 Cada ruta debe estar registrada en la tabla `endpoints` por su template (por ejemplo `/entities/{entity_id}`); de lo contrario responde HTTP 403. Ver [PermissionMiddleware.md](PermissionMiddleware.md).
 
 ## Autenticación
 
-- `POST /auth/token`: login por email o CUIT.
+- `POST /auth/token`: login por email o CUIT. Emite el JWT en una cookie `httpOnly`; responde `user_level` y `expires_in`.
+- `POST /auth/logout`: borra la cookie de sesión. Pública.
 
 ## Usuarios internos
 

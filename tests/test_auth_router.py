@@ -1,7 +1,7 @@
 from unittest.mock import Mock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -18,7 +18,7 @@ async def test_login_returns_descriptive_message_for_invalid_credentials(authent
 
     with patch("app.router.auth.authenticate_user", return_value=authenticated_user):
         with pytest.raises(HTTPException) as exception:
-            await get_login_token(form_data=form_data, db=Mock())
+            await get_login_token(response=Response(), form_data=form_data, db=Mock())
 
     assert exception.value.status_code == 401
     assert exception.value.detail == "CUIT, correo electrónico o contraseña incorrectos."

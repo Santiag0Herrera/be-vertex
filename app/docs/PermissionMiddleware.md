@@ -27,7 +27,7 @@ INSERT INTO endpoints (path, perm_id) VALUES ('/trx/all', 3);
 
 Para rutas con `perm_id`:
 
-1. Exige `Authorization: Bearer <token>` (401 si falta o está vacío).
+1. Toma el JWT del header `Authorization: Bearer <token>` o, si no viene, de la cookie `httpOnly` `vertex_access_token` (401 si no hay ninguno o está vacío).
 2. Verifica firma HS256 con `JWT_SECRET_KEY` y vencimiento (401 si falla).
 3. Exige los claims `perm_id`, `hierarchy` y `account_type` (`user` o `client`) (401 si faltan).
 4. Compara el permiso del actor con el permiso requerido por la ruta. El acceso se concede sólo si:
@@ -63,7 +63,9 @@ Los servicios aplican además filtros por `entity_id` y, para clientes, por `cli
 
 ## Configuración
 
-`JWT_SECRET_KEY` es obligatoria (se acepta `SECRET_KEY` como alternativa histórica). La aplicación falla de forma cerrada si no está configurada; no hay un secreto embebido en el código.
+`JWT_SECRET_KEY` es obligatoria y es la única fuente de la clave; ya no se acepta `SECRET_KEY`. La aplicación no arranca si falta o, fuera de `dev`, si tiene menos de 32 caracteres. No hay un secreto embebido en el código.
+
+La cookie se configura con `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_COOKIE_DOMAIN` y `AUTH_COOKIE_NAME` (ver README).
 
 ## Respuestas
 
