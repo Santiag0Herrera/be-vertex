@@ -1,20 +1,30 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from starlette import status
 from app.db.database import get_db
 from app.models import Clients, Permission
 from sqlalchemy.orm import Session
 from fastapi.security import OAuth2PasswordRequestForm
-from datetime import timedelta
-from app.schemas.auth import Token
-from app.services.auth_service import create_token, authenticate_user
+from app.schemas.auth import LoginResponse
+from app.services.auth_service import (
+  ACCESS_TOKEN_TTL,
+  authenticate_user,
+  clear_auth_cookie,
+  create_token,
+  set_auth_cookie,
+)
 
 router = APIRouter(
   prefix='/auth',
   tags=['Authentication']
 )
 
-@router.post("/token", response_model=Token)
-async def get_login_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+@router.post("/token", response_model=LoginResponse)
+async def get_login_token(
+  response: Response,
+  form_data: OAuth2PasswordRequestForm = Depends(),
+  db: Session = Depends(get_db),
+):
+  """Authenticate and set the JWT in an httpOnly cookie. The token is not returned in the body."""
   user = authenticate_user(form_data.username, form_data.password, db)
   if not user: 
     raise HTTPException(
@@ -37,7 +47,17 @@ async def get_login_token(form_data: OAuth2PasswordRequestForm = Depends(), db: 
       hierarchy=user_permission.hierarchy,
       entity_id=user.entity_id,
       account_type='client' if isinstance(user, Clients) else 'user',
-      expires_delta=timedelta(hours=8),
+      expires_delta=ACCESS_TOKEN_TTL,
       db=db
   )
-  return {'access_token': token, 'token_type': 'Bearer', 'user_level': user_permission.level}
+  expires_in = int(ACCESS_TOKEN_TTL.total_seconds())
+  set_auth_cookie(response, token, max_age=expires_in)
+  return {'user_level': user_permission.level, 'expires_in': expires_in}
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout():
+  """Clear the auth cookie. Registered as a public route so an expired session can still log out."""
+  response = Response(status_code=status.HTTP_204_NO_CONTENT)
+  clear_auth_cookie(response)
+  return response

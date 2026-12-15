@@ -6,7 +6,7 @@ Vertex permite que una entidad (tenant) reciba comprobantes de transferencias de
 
 ## Flujo principal
 
-1. **Login** — `POST /auth/token` con email (usuario interno) o CUIT (cliente). Devuelve un JWT de ocho horas.
+1. **Login** — `POST /auth/token` con email (usuario interno) o CUIT (cliente). Emite un JWT de ocho horas en una cookie `httpOnly` (`vertex_access_token`); el token no se devuelve en el cuerpo. `POST /auth/logout` borra la cookie.
 2. **Extracción** — `POST /extractorV2/extract` envía el comprobante a Gemini y devuelve los campos detectados (CBU, CUIT, monto, fecha, número de operación). Antes de responder se rechazan con HTTP 409 los comprobantes ya cargados.
 3. **Carga del archivo** — `POST /documents/upload-sessions` entrega formularios firmados para subir el comprobante directamente a S3, sin pasar por la API.
 4. **Alta** — `POST /trx/new` o `POST /trx/multiple/new` crean las transacciones en estado `pendiente` y asocian cada archivo.
@@ -73,8 +73,12 @@ Con `ENVIRONMENT=dev`, Swagger queda disponible en `http://localhost:8000/docs`.
 |---|---|---|---|
 | `ENVIRONMENT` | No | `dev` | Con `dev` habilita Swagger. |
 | `DATABASE_URL` | Sí | — | Conexión a PostgreSQL. |
-| `JWT_SECRET_KEY` | Sí | — | Firma HS256 de los tokens. Distinta por ambiente; generar con `openssl rand -hex 32`. Se acepta `SECRET_KEY` como alternativa histórica. |
-| `ALLOW_ORIGINS` | Sí | — | Origen permitido por CORS (un único valor), por ejemplo `http://localhost:3000`. |
+| `JWT_SECRET_KEY` | Sí | — | Firma HS256 de los tokens. Distinta por ambiente; generar con `openssl rand -hex 32`. Es la única fuente de la clave (ya no se acepta `SECRET_KEY`). Fuera de `dev` debe tener al menos 32 caracteres; la app no arranca si falta o es corta. |
+| `ALLOW_ORIGINS` | Sí | — | Origen permitido por CORS (un único valor), por ejemplo `http://localhost:3000`. Con cookies debe ser el origen exacto del frontend, nunca `*`. |
+| `AUTH_COOKIE_SECURE` | No | `true` | Cookie sólo por HTTPS. Poner `false` únicamente en desarrollo local sobre `http`. |
+| `AUTH_COOKIE_SAMESITE` | No | `strict` | `strict`, `lax` o `none` (`none` exige `AUTH_COOKIE_SECURE=true`). `thevertex.com.ar` y `api.thevertex.com.ar` son el mismo sitio, así que `strict` funciona. |
+| `AUTH_COOKIE_DOMAIN` | No | vacío | Dominio de la cookie. Vacío = sólo el host de la API. |
+| `AUTH_COOKIE_NAME` | No | `vertex_access_token` | Nombre de la cookie. |
 
 ### Extracción con Gemini
 
@@ -145,6 +149,7 @@ Alembic figura en `requirements.txt` pero no forma parte del flujo. Las migracio
 | `20261006_receipt_identity.sql` | Detección de comprobantes repetidos por hash y huella. |
 | `20261006_trx_required_receipt_fields.sql` | Columna `trx.receptor_cuit` para conservar los datos del comprobante. |
 | `20261006_relax_receipt_identity.sql` | Nombre y CUIT del emisor pasan a ser opcionales. |
+| `20261215_auth_logout_endpoint.sql` | Registra `/auth/logout` como ruta pública en `endpoints`. |
 
 > **Pendiente:** `.gitignore` hace referencia a `migrations/20261102_enforce_endpoint_registry.sql`, con el catálogo de rutas para la tabla `endpoints`. Ese archivo no existe en el repositorio. Sin esa carga, `PermissionMiddleware` responde HTTP 403 a toda ruta no registrada, incluida `POST /auth/token`. Ver [app/docs/PermissionMiddleware.md](app/docs/PermissionMiddleware.md).
 
@@ -159,11 +164,15 @@ CREATE INDEX IF NOT EXISTS idx_customers_balance_client_id
 
 ## Autenticación y autorización
 
-`POST /auth/token` acepta email para usuarios internos o CUIT para clientes y devuelve un JWT con vigencia de ocho horas. Las rutas protegidas requieren:
+`POST /auth/token` acepta email para usuarios internos o CUIT para clientes y emite un JWT con vigencia de ocho horas en la cookie `httpOnly`, `Secure` y `SameSite=Strict` `vertex_access_token`. El cuerpo sólo devuelve `user_level` y `expires_in`. El navegador envía la cookie sola si el frontend hace las requests con `credentials: "include"` / `withCredentials`. `POST /auth/logout` (ruta pública) borra la cookie.
+
+Para scripts o Swagger se sigue aceptando el header:
 
 ```http
 Authorization: Bearer <token>
 ```
+
+Si llegan ambos, se usa el header.
 
 Resumen:
 
@@ -174,6 +183,16 @@ Resumen:
 Deshabilitar una cuenta, cambiarle el permiso o deshabilitar la entidad invalida efectivamente los tokens emitidos. Las consultas por identificador están limitadas a `entity_id`, y un cliente queda limitado además a su `client_id` y sus cuentas.
 
 Detalle completo en [app/docs/PermissionMiddleware.md](app/docs/PermissionMiddleware.md).
+
+### Rotar la clave JWT
+
+En la instancia EC2:
+
+1. Generar la clave nueva: `openssl rand -hex 32`.
+2. Reemplazar `JWT_SECRET_KEY` en el archivo de entorno del servicio (el `dev.env` del directorio de la app o el `EnvironmentFile` del unit de systemd).
+3. `sudo systemctl restart <servicio>` y verificar con `sudo systemctl status <servicio>` y `journalctl -u <servicio> -n 50`.
+
+Todas las sesiones abiertas se invalidan y los usuarios vuelven a iniciar sesión.
 
 ## Contrato de respuestas
 

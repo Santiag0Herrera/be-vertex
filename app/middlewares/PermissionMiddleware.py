@@ -9,7 +9,7 @@ from starlette.status import (
 from starlette.routing import Match
 from app.db.database import SessionLocal
 from app.models import Endpoints, Logs, Permission
-from app.services.auth_service import decode_access_token
+from app.services.auth_service import decode_access_token, extract_request_token
 from datetime import datetime
 import logging
 
@@ -70,26 +70,16 @@ class PermissionMiddleware(BaseHTTPMiddleware):
                 downstream_started = True
                 return await call_next(request)
 
-            auth_header = request.headers.get("Authorization")
-            if not auth_header or not auth_header.startswith("Bearer "):
+            # The JWT comes from the httpOnly cookie (browser) or the
+            # Authorization header (scripts, Swagger).
+            token = extract_request_token(request)
+            if not token:
                 logger.warning(
-                    "Authorization header missing",
-                    extra={"event": "auth_failed", "reason": "missing_header", "path": path},
+                    "Access token missing",
+                    extra={"event": "auth_failed", "reason": "missing_token", "path": path},
                 )
                 _save_log(path, method, user="no-token")
                 return JSONResponse(status_code=HTTP_401_UNAUTHORIZED, content={"detail": "No token provided"})
-
-            token = auth_header.removeprefix("Bearer ").strip()
-            if not token:
-                logger.warning(
-                    "Bearer token empty",
-                    extra={"event": "auth_failed", "reason": "empty_token", "path": path},
-                )
-                _save_log(path, method, user="no-token")
-                return JSONResponse(
-                    status_code=HTTP_401_UNAUTHORIZED,
-                    content={"detail": "No token provided"},
-                )
             try:
                 payload = decode_access_token(token)
             except Exception:

@@ -185,3 +185,26 @@ def test_registry_migration_contains_every_fastapi_route():
     application_paths = {route.path for route in app.routes}
 
     assert application_paths <= registered_paths
+
+
+def test_protected_endpoint_accepts_token_from_auth_cookie(permission_app):
+    client, _ = permission_app
+
+    response = client.get(
+        "/protected",
+        headers={"Cookie": "vertex_access_token=valid-token"},
+    )
+
+    assert response.status_code == 200
+
+
+def test_protected_endpoint_rejects_empty_auth_cookie(permission_app):
+    client, _ = permission_app
+
+    response = client.get(
+        "/protected",
+        headers={"Cookie": "vertex_access_token="},
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "No token provided"
