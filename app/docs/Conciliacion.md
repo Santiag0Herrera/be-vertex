@@ -84,6 +84,20 @@ En el frontend aparece como botón **Conciliar manualmente** en el detalle de la
 
 La ruta debe registrarse en `endpoints` (`migrations/20261202_manual_reconciliation.sql`).
 
+## 6. Borrado de comprobantes no conciliados
+
+`DELETE /trx/{trx_id}` (usuarios `admin` o `super`; `trx_id` es el id interno) borra físicamente un comprobante cargado por error, por ejemplo a un cliente equivocado. No hay soft delete.
+
+- Sólo se permite si el comprobante **no** está `conciliado` (y no tiene `reconciled_at`): `pendiente`, `vencida` y `repetido` se pueden borrar porque nunca acreditaron saldo. Un conciliado responde **409**.
+- En una sola transacción toma un lock de la fila de `trx`, borra su fila de `transaction_documents` y la de `trx`. Después del commit borra el objeto en S3; si S3 falla, la base ya quedó limpia y el log indica la clave para borrarla a mano.
+- El lock serializa el borrado con el job: si el job concilia primero, el borrado responde 409; si el borrado gana, el `UPDATE` del job no afecta filas y no acredita nada.
+- Al borrar la fila se liberan `file_sha256` y `receipt_fingerprint`, así que el mismo comprobante puede volver a cargarse al cliente correcto.
+- Queda registrado en la tabla `logs` (ruta, método y usuario) y en el log de la aplicación con la línea `[RECEIPT DELETED]`, que incluye los datos del comprobante borrado.
+
+En el frontend aparece como botón **Eliminar comprobante** en el detalle de la transacción, sólo para administradores y sólo si no está conciliado.
+
+La ruta debe registrarse en `endpoints` (`migrations/20261217_delete_receipt_endpoint.sql`, que copia el permiso de `/trx/{trx_id}/reconcile`).
+
 ## Estados de una transacción
 
 ```text

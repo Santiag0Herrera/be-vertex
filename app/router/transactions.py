@@ -24,6 +24,7 @@ from app.services.SuccessService import SuccessService
 from app.services.TransactionReportService import TransactionReportService
 from app.services.DocumentService import DocumentService
 from app.services.ManualReconciliationService import ManualReconciliationService
+from app.services.ReceiptDeletionService import ReceiptDeletionService
 from app.models import CBU, EntityCBU
 from typing import Optional
 
@@ -225,6 +226,16 @@ def reconcile_transaction_manually(
     return SuccessService.response(
         ManualReconciliationService(db, user).reconcile(trx_id)
     )
+
+
+@router.delete("/{trx_id}", status_code=status.HTTP_200_OK)
+def delete_unreconciled_receipt(
+    trx_id: int,
+    db: db_dependency,
+    user: admin_dependency,
+):
+    """Hard-delete a receipt that is not reconciled, including its S3 object."""
+    return SuccessService.response(ReceiptDeletionService(db, user).delete(trx_id))
 
 
 @router.get("/get_movement", status_code=status.HTTP_200_OK)
