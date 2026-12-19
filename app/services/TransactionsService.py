@@ -203,11 +203,15 @@ class TransactionsService:
             )
         )
 
-        if dateFrom:
-            base_query = base_query.filter(Trx.date >= dateFrom)
+        # A date-only "to" filter covers the whole day, same as the client list.
+        date_from_filter = self._parse_date_filter(dateFrom)
+        date_to_filter = self._parse_date_filter(dateTo, end_of_day=True)
 
-        if dateTo:
-            base_query = base_query.filter(Trx.date <= dateTo)
+        if date_from_filter:
+            base_query = base_query.filter(Trx.date >= date_from_filter)
+
+        if date_to_filter:
+            base_query = base_query.filter(Trx.date <= date_to_filter)
 
         if status:
             base_query = base_query.filter(Trx.status.ilike(f"%{status.strip()}%"))
