@@ -44,9 +44,11 @@ app = FastAPI(
     openapi_url="/openapi.json" if ENV == "dev" else None,
 )
 
+ALLOWED_ORIGINS = [os.getenv("ALLOW_ORIGINS")]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.getenv("ALLOW_ORIGINS")],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -55,7 +57,9 @@ app.add_middleware(
 app.add_middleware(RequestLoggingMiddleware)
 # Added last so every request, including CORS preflight, is checked against
 # the database endpoint registry before another middleware can short-circuit it.
-app.add_middleware(PermissionMiddleware)
+# It sits outside CORSMiddleware, so it adds the CORS headers to its own
+# 401/403/500 responses; otherwise the browser reports them as "CORS error".
+app.add_middleware(PermissionMiddleware, allow_origins=ALLOWED_ORIGINS)
 
 create_tables()
 app.include_router(auth.router)
