@@ -46,6 +46,9 @@ def permission_app(monkeypatch):
         Endpoints(path="/items/{item_id}", perm_id=client_permission.id),
         Endpoints(path="/admin", perm_id=admin_permission.id),
         Endpoints(path="/preflight", perm_id=client_permission.id),
+        # Only the static route is registered, like /trx/get_accounts next to
+        # an unregistered DELETE /trx/{trx_id} declared before it.
+        Endpoints(path="/records/summary", perm_id=client_permission.id),
     ])
     db.commit()
 
@@ -91,13 +94,24 @@ def permission_app(monkeypatch):
     def unregistered_preflight_route():
         return {"ok": True}
 
+    @app.delete("/records/{record_id}")
+    def delete_record(record_id: int):
+        return {"deleted": record_id}
+
+    @app.get("/records/summary")
+    def records_summary():
+        return {"ok": True}
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://frontend.test"],
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.add_middleware(PermissionMiddleware)
+    app.add_middleware(
+        PermissionMiddleware,
+        allow_origins=["http://frontend.test"],
+    )
 
     yield TestClient(app), client_permission
 
@@ -171,6 +185,50 @@ def test_cors_preflight_must_also_reference_registered_endpoint(permission_app):
 
     assert registered.status_code == 200
     assert unregistered.status_code == 403
+
+
+def test_preflight_resolves_the_route_of_the_requested_method(permission_app):
+    client, _ = permission_app
+
+    response = client.options(
+        "/records/summary",
+        headers={
+            "Origin": "http://frontend.test",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+
+    assert response.status_code == 200
+    assert (
+        response.headers["access-control-allow-origin"] == "http://frontend.test"
+    )
+
+
+def test_rejections_carry_cors_headers_for_allowed_origins(permission_app):
+    client, _ = permission_app
+
+    allowed = client.get(
+        "/not-registered",
+        headers={"Origin": "http://frontend.test"},
+    )
+    other_origin = client.get(
+        "/not-registered",
+        headers={"Origin": "http://evil.test"},
+    )
+    without_token = client.get(
+        "/protected",
+        headers={"Origin": "http://frontend.test"},
+    )
+
+    assert allowed.status_code == 403
+    assert allowed.headers["access-control-allow-origin"] == "http://frontend.test"
+    assert allowed.headers["access-control-allow-credentials"] == "true"
+    assert "access-control-allow-origin" not in other_origin.headers
+    assert without_token.status_code == 401
+    assert (
+        without_token.headers["access-control-allow-origin"]
+        == "http://frontend.test"
+    )
 
 
 def test_registry_migration_contains_every_fastapi_route():

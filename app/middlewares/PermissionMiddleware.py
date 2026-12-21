@@ -17,18 +17,60 @@ logger = logging.getLogger("vertex.auth")
 
 
 def _registered_path(request: Request) -> str:
-    """Resolve concrete URLs to the route template stored in endpoints."""
+    """Resolve concrete URLs to the route template stored in endpoints.
+
+    A CORS preflight is resolved with the method it announces in
+    Access-Control-Request-Method. Matching it as OPTIONS returns the first
+    route whose path fits with any method, so ``OPTIONS /trx/get_accounts``
+    resolved to ``/trx/{trx_id}`` (the DELETE route declared earlier).
+    """
+    scope = request.scope
+    requested_method = request.headers.get("access-control-request-method")
+    if request.method == "OPTIONS" and requested_method:
+        scope = {**scope, "method": requested_method.strip().upper()}
+
     partial_match = None
     for route in request.app.routes:
-        match, _ = route.matches(request.scope)
+        match, _ = route.matches(scope)
         if match == Match.FULL:
             return route.path
         if match == Match.PARTIAL and partial_match is None:
             partial_match = route.path
     return partial_match or request.url.path
 
+def _cors_headers(request: Request, allow_origins: frozenset[str]) -> dict:
+    """CORS headers for responses this middleware returns on its own.
+
+    The middleware wraps CORSMiddleware (so preflights are checked against the
+    registry too), which means its own 401/403/500 responses never pass through
+    CORSMiddleware. Without these headers the browser hides the real status
+    behind a generic "CORS error".
+    """
+    origin = request.headers.get("origin")
+    if not origin or origin not in allow_origins:
+        return {}
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Vary": "Origin",
+    }
+
+
 class PermissionMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, allow_origins=None):
+        super().__init__(app)
+        self.allow_origins = frozenset(
+            origin for origin in (allow_origins or []) if origin
+        )
+
     async def dispatch(self, request: Request, call_next):
+        response = await self._dispatch(request, call_next)
+        # Downstream responses already went through CORSMiddleware.
+        if not getattr(request.state, "permission_passed", False):
+            response.headers.update(_cors_headers(request, self.allow_origins))
+        return response
+
+    async def _dispatch(self, request: Request, call_next):
         db = SessionLocal()
         downstream_started = False
         try:
@@ -61,6 +103,7 @@ class PermissionMiddleware(BaseHTTPMiddleware):
             if method == "OPTIONS":
                 db.close()
                 downstream_started = True
+                request.state.permission_passed = True
                 return await call_next(request)
 
             # A NULL permission marks an explicitly registered public route.
@@ -68,6 +111,7 @@ class PermissionMiddleware(BaseHTTPMiddleware):
                 _save_log(path, method, user="anonymous")
                 db.close()
                 downstream_started = True
+                request.state.permission_passed = True
                 return await call_next(request)
 
             # The JWT comes from the httpOnly cookie (browser) or the
@@ -138,6 +182,7 @@ class PermissionMiddleware(BaseHTTPMiddleware):
             request.state.auth_payload = payload
             db.close()
             downstream_started = True
+            request.state.permission_passed = True
             response = await call_next(request)
             _save_log(path, method, user=user_email)
             return response
